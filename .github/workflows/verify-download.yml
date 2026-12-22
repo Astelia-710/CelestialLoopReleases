@@ -1,0 +1,54 @@
+name: Verify public Windows update
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  download:
+    if: github.repository == 'Astelia-710/CelestialLoopReleases' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 16
+    steps:
+      - name: Check the released client without GitHub authentication
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location -LiteralPath $env:RUNNER_TEMP
+          $asset = 'CelestialLoopBeta-1.0.1-beta-x64-full.nupkg'
+          $sum = '80ac48d9a2aa353b9546de51cdb7601f6f22ec3c7f5a05fb96d8a2929add8205'
+          $origin = 'https://github.com/Astelia-710/CelestialLoopReleases/releases/download/beta-x64-1.0.1/'
+          curl.exe --fail --location --retry 3 --output client.zip ($origin+$asset)
+          if ($LASTEXITCODE -or (Get-FileHash -LiteralPath client.zip).Hash -ne $sum) { throw 'Release hash failed' }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip=[IO.Compression.ZipFile]::OpenRead((Resolve-Path client.zip).Path)
+          try {
+            foreach ($name in 'Newtonsoft.Json.dll','Velopack.dll','CelestialStart.exe') {
+              [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry('lib/app/'+$name),(Join-Path $PWD.Path $name))
+            }
+          } finally { $zip.Dispose() }
+          Add-Type -AssemblyName System.Net.Http
+          foreach ($name in 'Newtonsoft.Json.dll','Velopack.dll','CelestialStart.exe') {
+            $launcher = [Reflection.Assembly]::LoadFrom((Join-Path $PWD.Path $name))
+          }
+          foreach ($version in '1.0.1','1.0.0') {
+            $dir = (New-Item -ItemType Directory -Path ('check-'+$version)).FullName
+            $locator = [Velopack.Locators.TestVelopackLocator]::new('CelestialLoopBeta',$version,$dir,$null)
+            $options = [Velopack.UpdateOptions]::new()
+            $options.ExplicitChannel='beta-x64'
+            $options.AllowVersionDowngrade=$false
+            $source = [Activator]::CreateInstance($launcher.GetType('Source'),$true)
+            $client = [Velopack.UpdateManager]::new([Velopack.Sources.IUpdateSource]$source,$options,$locator)
+            if (!$client.IsInstalled -or $client.CurrentVersion.ToString() -ne $version) { throw 'Locator mismatch' }
+            $info=$client.CheckForUpdatesAsync().GetAwaiter().GetResult()
+            if ($version -eq '1.0.1') {
+              if ($null -ne $info) { throw 'Unexpected repeat update' }
+              Write-Output 'Current build 1.0.1 confirmed'
+              continue
+            }
+            if (!$info -or $info.TargetFullRelease.FileName -ne $asset) { throw 'Expected new build missing' }
+            $client.DownloadUpdatesAsync($info,$null,[Threading.CancellationToken]::None).GetAwaiter().GetResult()
+            $target=Join-Path $dir $asset
+            if ((Get-FileHash -LiteralPath $target).Hash -ne $sum -or (Get-Item $target).Length -ne 1624235530) { throw 'Downloaded hash failed' }
+            $verify=$source.GetType().GetMethod('VerifyInstalled',[Reflection.BindingFlags]'NonPublic,Instance')
+            $verify.Invoke($source,[object[]]@($target))
+            Write-Output 'Verified 1.0.0 to 1.0.1 via public release, 1624235530 bytes, SHA-256 and signed file inventory'
+          }
