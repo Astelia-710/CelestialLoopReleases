@@ -1,0 +1,26 @@
+name: Verify and extract Velopack 1.0.1
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  extract:
+    if: github.repository == 'Astelia-710/CelestialLoopReleases' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Verify draft installer and attach its exact embedded package
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: Astelia-710/CelestialLoopReleases
+        run: |
+          set -euo pipefail
+          release=$(gh api repos/Astelia-710/CelestialLoopReleases/releases/493225034)
+          jq -e '.draft and .prerelease and .tag_name=="beta-x64-1.0.1" and ([.assets[]|select(.name=="CelestialLoopBeta-1.0.1-beta-x64-full.nupkg")]|length==0)' <<< "$release" >/dev/null
+          setup=$(jq -er '.assets[]|select(.name=="1.0.1-CelestialLoopBeta-beta-x64-Setup.exe" and .digest=="sha256:b7033639df3174d99098b87e826d0d975d7431bb8faa4eca341d23b788701e7d")|.id' <<< "$release")
+          [[ "$setup" =~ ^[0-9]+$ ]]
+          gh api -H 'Accept: application/octet-stream' "repos/Astelia-710/CelestialLoopReleases/releases/assets/$setup" > installer.bin
+          echo 'b7033639df3174d99098b87e826d0d975d7431bb8faa4eca341d23b788701e7d  installer.bin' | sha256sum --check
+          tail -c +7514113 installer.bin > 'CelestialLoopBeta-1.0.1-beta-x64-full.nupkg'
+          echo '80ac48d9a2aa353b9546de51cdb7601f6f22ec3c7f5a05fb96d8a2929add8205  CelestialLoopBeta-1.0.1-beta-x64-full.nupkg' | sha256sum --check
+          gh release upload beta-x64-1.0.1 'CelestialLoopBeta-1.0.1-beta-x64-full.nupkg' --repo Astelia-710/CelestialLoopReleases
