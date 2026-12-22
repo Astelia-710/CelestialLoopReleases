@@ -46,9 +46,10 @@ jobs:
             }
             if (!$info -or $info.TargetFullRelease.FileName -ne $asset) { throw 'Expected new build missing' }
             $client.DownloadUpdatesAsync($info,$null,[Threading.CancellationToken]::None).GetAwaiter().GetResult()
-            $target=Join-Path $dir $asset
+            $target=[IO.Path]::Combine([string]$dir,[string]$asset)
             if ((Get-FileHash -LiteralPath $target).Hash -ne $sum -or (Get-Item $target).Length -ne 1624235530) { throw 'Downloaded hash failed' }
             $verify=$source.GetType().GetMethod('VerifyInstalled',[Reflection.BindingFlags]'NonPublic,Instance')
-            $verify.Invoke($source,[object[]]@($target))
+            $parameters = [string[]]@([string]$target)
+            $verify.Invoke($source,$parameters)
             Write-Output 'Verified 1.0.0 to 1.0.1 via public release, 1624235530 bytes, SHA-256 and signed file inventory'
           }
